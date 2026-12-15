@@ -5,6 +5,7 @@
 package service
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/signal"
@@ -101,12 +102,6 @@ func (s *openbsdService) Install() error {
 		return fmt.Errorf("Init already exists: %s", confPath)
 	}
 
-	f, err := os.Create(confPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
 	var to = &struct {
 		*Config
 		Path string
@@ -115,17 +110,46 @@ func (s *openbsdService) Install() error {
 		path,
 	}
 
-	if err = s.template().Execute(f, to); err != nil {
+	// Render before touching the destination, so a bad custom template cannot
+	// leave a partial script behind that blocks the next install.
+	var buf bytes.Buffer
+	if err = s.template().Execute(&buf, to); err != nil {
 		return err
 	}
 
-	// rc.d scripts are mode 555 on OpenBSD.
-	if err = os.Chmod(confPath, 0555); err != nil {
+	if err = writeInstallScript(confPath, buf.Bytes()); err != nil {
 		return err
 	}
 
 	// rcctl(8) refuses to start a daemon that is not enabled.
-	return run("rcctl", "enable", s.Name)
+	if err = run("rcctl", "enable", s.Name); err != nil {
+		os.Remove(confPath)
+		return err
+	}
+	return nil
+}
+
+// writeInstallScript writes the rendered script with the 0555 mode rc.d
+// scripts use on OpenBSD, removing the file again when any step fails.
+func writeInstallScript(path string, data []byte) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(data); err != nil {
+		f.Close()
+		os.Remove(path)
+		return err
+	}
+	if err = f.Close(); err != nil {
+		os.Remove(path)
+		return err
+	}
+	if err = os.Chmod(path, 0555); err != nil {
+		os.Remove(path)
+		return err
+	}
+	return nil
 }
 
 func (s *openbsdService) Uninstall() error {
