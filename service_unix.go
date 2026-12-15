@@ -2,8 +2,8 @@
 // Use of this source code is governed by a zlib-style
 // license that can be found in the LICENSE file.
 
-//go:build linux || darwin || solaris || aix || freebsd
-// +build linux darwin solaris aix freebsd
+//go:build linux || darwin || solaris || aix || freebsd || openbsd
+// +build linux darwin solaris aix freebsd openbsd
 
 package service
 
