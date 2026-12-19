@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"text/template"
@@ -112,6 +113,8 @@ func (s *openbsdService) Install() error {
 	return nil
 }
 
+var envKeyRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 func (s *openbsdService) renderInstallScript(path string) ([]byte, error) {
 	script := s.Option.string(optionSysvScript, "")
 	if script == "" {
@@ -123,6 +126,25 @@ func (s *openbsdService) renderInstallScript(path string) ([]byte, error) {
 		// both the double-quoted assignment and the single-quoted cd argument.
 		if strings.ContainsAny(s.WorkingDirectory, "\"'`$\\\n") {
 			return nil, fmt.Errorf("WorkingDirectory contains characters unsafe for an rc.d script: %q", s.WorkingDirectory)
+		}
+		// The daemon string is also what rcctl matches against the process
+		// list, so a path or argument with spaces would break that match and
+		// is refused rather than quoted.
+		if strings.ContainsAny(path, "\"'`$\\\n \t") {
+			return nil, fmt.Errorf("path contains characters unsafe for an rc.d script: %q", path)
+		}
+		for _, arg := range s.Arguments {
+			if strings.ContainsAny(arg, "\"'`$\\\n \t") {
+				return nil, fmt.Errorf("argument contains characters unsafe for an rc.d script: %q", arg)
+			}
+		}
+		for k, v := range s.EnvVars {
+			if !envKeyRE.MatchString(k) {
+				return nil, fmt.Errorf("environment variable name is not valid in an rc.d script: %q", k)
+			}
+			if strings.ContainsAny(v, "\"'`$\\\n") {
+				return nil, fmt.Errorf("environment variable %s contains characters unsafe for an rc.d script: %q", k, v)
+			}
 		}
 		script = rcdScript
 	}
@@ -254,7 +276,8 @@ daemon="{{.Path}}{{range .Arguments}} {{.}}{{end}}"
 . /etc/rc.d/rc.subr
 
 export IS_DAEMON=1
-rc_bg=YES
+{{range $k, $v := .EnvVars}}export {{$k}}="{{$v}}"
+{{end}}rc_bg=YES
 rc_reload=NO
 
 rc_cmd $1

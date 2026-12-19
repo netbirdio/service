@@ -1,4 +1,4 @@
-module github.com/kardianos/service
+module github.com/netbirdio/service
 
 go 1.12
 
