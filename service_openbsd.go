@@ -113,6 +113,17 @@ func (s *openbsdService) Install() error {
 	return nil
 }
 
+var rcdPlainValueRE = regexp.MustCompile(`^[A-Za-z0-9._/:=,@+-]+$`)
+
+// reservedEnvKey reports whether the name belongs to rc.subr's own variables.
+func reservedEnvKey(k string) bool {
+	switch k {
+	case "name", "pexp", "IS_DAEMON":
+		return true
+	}
+	return strings.HasPrefix(k, "daemon") || strings.HasPrefix(k, "rc_") || strings.HasPrefix(k, "_")
+}
+
 var envKeyRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func (s *openbsdService) renderInstallScript(path string) ([]byte, error) {
@@ -127,20 +138,28 @@ func (s *openbsdService) renderInstallScript(path string) ([]byte, error) {
 		if strings.ContainsAny(s.WorkingDirectory, "\"'`$\\\n") {
 			return nil, fmt.Errorf("WorkingDirectory contains characters unsafe for an rc.d script: %q", s.WorkingDirectory)
 		}
-		// The daemon string is also what rcctl matches against the process
-		// list, so a path or argument with spaces would break that match and
-		// is refused rather than quoted.
-		if strings.ContainsAny(path, "\"'`$\\\n \t") {
+		// The daemon string is shell source twice over: rc.subr evals it for
+		// pexp and hands it to a second shell to start, and rcctl matches it
+		// against the process list. Only characters that survive all three
+		// verbatim are allowed, so operators, globs and spaces are refused
+		// rather than quoted.
+		if !rcdPlainValueRE.MatchString(path) {
 			return nil, fmt.Errorf("path contains characters unsafe for an rc.d script: %q", path)
 		}
 		for _, arg := range s.Arguments {
-			if strings.ContainsAny(arg, "\"'`$\\\n \t") {
+			if !rcdPlainValueRE.MatchString(arg) {
 				return nil, fmt.Errorf("argument contains characters unsafe for an rc.d script: %q", arg)
 			}
 		}
 		for k, v := range s.EnvVars {
 			if !envKeyRE.MatchString(k) {
 				return nil, fmt.Errorf("environment variable name is not valid in an rc.d script: %q", k)
+			}
+			// The exports land in the rc.d script's own shell, so a key from
+			// rc.subr's control namespace would reconfigure the service
+			// manager itself.
+			if reservedEnvKey(k) {
+				return nil, fmt.Errorf("environment variable name collides with the rc.d script's own namespace: %q", k)
 			}
 			if strings.ContainsAny(v, "\"'`$\\\n") {
 				return nil, fmt.Errorf("environment variable %s contains characters unsafe for an rc.d script: %q", k, v)
