@@ -8,7 +8,7 @@ package main
 import (
 	"log"
 
-	"github.com/kardianos/service"
+	"github.com/netbirdio/service"
 )
 
 var logger service.Logger

@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kardianos/service"
+	"github.com/netbirdio/service"
 )
 
 const runAsServiceArg = "RunThisAsService"
